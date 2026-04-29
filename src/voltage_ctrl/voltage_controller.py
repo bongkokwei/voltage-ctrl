@@ -3,10 +3,13 @@ Multi-Channel Power Supply Controller
 Controls voltage and current outputs via serial communication
 """
 
+import logging
 import serial
 import time
 import numpy as np
 from typing import List, Optional, Union
+
+logger = logging.getLogger(__name__)
 
 
 class VoltageController:
@@ -57,7 +60,7 @@ class VoltageController:
             self: The VoltageController instance
         """
         self._context_active = True
-        print(f"VoltageController context manager entered")
+        logger.debug("VoltageController context manager entered")
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -77,15 +80,15 @@ class VoltageController:
         """
         try:
             if self.zero_on_exit and self._active_channels:
-                print("\nZeroing all active channels before exit...")
+                logger.info("Zeroing all active channels before exit...")
                 self._zero_channels(self._active_channels)
         except Exception as e:
-            print(f"Warning: Error while zeroing channels: {e}")
+            logger.warning("Error while zeroing channels: %s", e)
         finally:
             # Always ensure serial connection is closed
             self._close_serial()
             self._context_active = False
-            print("VoltageController context manager exited")
+            logger.debug("VoltageController context manager exited")
 
         # Don't suppress any exceptions that occurred in the with block
         return False
@@ -107,10 +110,10 @@ class VoltageController:
                 # Set voltage to 0V
                 self._send_command(channel, mode=0, value=0)
 
-            print(f"Channels {channels} zeroed")
+            logger.info("Channels %s zeroed", channels)
 
         except Exception as e:
-            print(f"Error zeroing channels: {e}")
+            logger.error("Error zeroing channels: %s", e)
             raise
         finally:
             self._close_serial()
@@ -121,7 +124,7 @@ class VoltageController:
         if self.serial_conn and self.serial_conn.is_open:
             return
 
-        print(f"\nOpening {self.com_port} at {self.baud_rate}")
+        logger.info("Opening %s at %s", self.com_port, self.baud_rate)
 
         self.serial_conn = serial.Serial(
             port=self.com_port, baudrate=self.baud_rate, timeout=1
@@ -137,7 +140,7 @@ class VoltageController:
     def _close_serial(self) -> None:
         """Close serial connection."""
         if self.serial_conn and self.serial_conn.is_open:
-            print(f"Closing {self.com_port}")
+            logger.info("Closing %s", self.com_port)
             self.serial_conn.close()
 
     def _send_command(self, channel: int, mode: int, value: int) -> None:
@@ -224,13 +227,13 @@ class VoltageController:
         try:
             self._open_serial()
 
-            print(f"Setting voltages for channels {channels}...")
+            logger.info("Setting voltages for channels %s...", channels)
             for channel, voltage in zip(channels, voltages):
                 clamped_voltage = min(voltage, v_max)
                 if voltage > v_max:
-                    print(
-                        f"Warning: voltage for channel {channel} ({voltage}V) "
-                        f"exceeds v_max ({v_max}V), clamping"
+                    logger.warning(
+                        "Voltage for channel %s (%sV) exceeds v_max (%sV), clamping",
+                        channel, voltage, v_max,
                     )
                 voltage_dac = self._voltage_to_dac(clamped_voltage)
                 self._send_command(
@@ -241,7 +244,7 @@ class VoltageController:
                 self._send_command(channel, mode=0, value=voltage_dac)
 
             self._close_serial()
-            print("Voltages set!")
+            logger.info("Voltages set!")
 
         except Exception as e:
             self._close_serial()
@@ -286,7 +289,7 @@ class VoltageController:
             # First connection: Set initial current limits
             self._open_serial()
 
-            print(f"Setting initial current limits for channels {channels}...")
+            logger.info("Setting initial current limits for channels %s...", channels)
             for channel in channels:
                 current_dac = self._current_limit_to_dac(i_max_ma)
                 self._send_command(channel, mode=1, value=current_dac)
@@ -296,21 +299,22 @@ class VoltageController:
             # Second connection: Set voltages and final current limits
             self._open_serial()
 
-            print(f"Setting voltages for channels {channels}...")
+            logger.info("Setting voltages for channels %s...", channels)
             for channel, voltage in zip(channels, voltages):
                 voltage_dac = self._voltage_to_dac(voltage)
 
                 # Check voltage limit
                 if voltage > v_max:
-                    print(
-                        f"Warning: voltage of channel {channel} is too large, clamping to {v_max}V"
+                    logger.warning(
+                        "Voltage of channel %s is too large, clamping to %sV",
+                        channel, v_max,
                     )
                     voltage = v_max
                     voltage_dac = self._voltage_to_dac(v_max)
 
                 self._send_command(channel, mode=0, value=voltage_dac)
 
-            print("Setting final current limits...")
+            logger.info("Setting final current limits...")
             for channel, voltage in zip(channels, voltages):
                 clamped_voltage = min(voltage, v_max)
                 # Current limit based on actual voltage
@@ -321,10 +325,10 @@ class VoltageController:
 
             self._close_serial()
 
-            print("Voltage setting complete!")
+            logger.info("Voltage setting complete!")
 
         except Exception as e:
-            print(f"Error during voltage setting: {e}")
+            logger.error("Error during voltage setting: %s", e)
             self._close_serial()
             raise
 
@@ -346,15 +350,17 @@ class VoltageController:
 
 # Example usage
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.DEBUG)
+
     # # Example 1: Using as a context manager (recommended)
-    # print("\n=== Example 1: Context Manager Usage with Auto-Zeroing ===")
+    # logger.info("=== Example 1: Context Manager Usage with Auto-Zeroing ===")
     # with VoltageController(com_port="COM3", baud_rate=9600) as controller:
     #     # Display DAC information
     #     info = controller.get_dac_info()
-    #     print("\n=== Power Supply Configuration ===")
-    #     print(f"DAC resolution: {info['dac_resolution']} bits")
-    #     print(f"Voltage full scale: {info['voltage_full_scale']} V")
-    #     print(f"Voltage per bit: {info['voltage_per_bit']:.4f} V")
+    #     logger.info("=== Power Supply Configuration ===")
+    #     logger.info("DAC resolution: %s bits", info['dac_resolution'])
+    #     logger.info("Voltage full scale: %s V", info['voltage_full_scale'])
+    #     logger.info("Voltage per bit: %.4f V", info['voltage_per_bit'])
 
     #     # Set voltages for specific channels
     #     channels = [8, 9, 10, 11, 12, 13, 14, 15]
@@ -366,7 +372,7 @@ if __name__ == "__main__":
     # # Voltages automatically zeroed and connection closed here
 
     # # Example 2: Setting different channels at different times
-    # print("\n\n=== Example 2: Multiple Channel Sets ===")
+    # logger.info("=== Example 2: Multiple Channel Sets ===")
     # with VoltageController(com_port="COM3", baud_rate=9600) as controller:
     #     # First set some channels
     #     channels_1 = [8, 9, 10]
@@ -384,7 +390,7 @@ if __name__ == "__main__":
     # # All channels (8-13) automatically zeroed on exit
 
     # # Example 3: Traditional usage (without context manager)
-    # print("\n\n=== Example 3: Traditional Usage ===")
+    # logger.info("=== Example 3: Traditional Usage ===")
     # controller = VoltageController(com_port="COM3", baud_rate=9600)
 
     # channels = [8, 9, 10, 11]
@@ -393,7 +399,7 @@ if __name__ == "__main__":
     # # Note: Voltages remain set, connection closed after set_voltages_safe() completes
 
     # # Example 4: Context manager without auto-zeroing
-    # print("\n\n=== Example 4: Context Manager Without Auto-Zeroing ===")
+    # logger.info("=== Example 4: Context Manager Without Auto-Zeroing ===")
     # with VoltageController(
     #     com_port="COM3", baud_rate=9600, zero_on_exit=False
     # ) as controller:
@@ -403,10 +409,10 @@ if __name__ == "__main__":
     # # Connection closed but voltages remain set
 
     # Example 5: Unsafe voltage setting (no current limits)
-    print("\n\n=== Example 5: Unsafe Voltage Setting (No Current Limits) ===")
+    logger.info("=== Example 5: Unsafe Voltage Setting (No Current Limits) ===")
     controller = VoltageController(com_port="COM3", baud_rate=9600)
     channels = [8, 9]
     voltages = [3.3, 5.0]
     controller.set_voltages(channels, voltages, v_max=10.0)
     controller._close_serial()
-    print("Warning: Current limits not set - ensure hardware protection is in place!")
+    logger.warning("Current limits not set - ensure hardware protection is in place!")
